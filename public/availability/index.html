@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tech team availability</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700&family=Red+Hat+Text:wght@400;500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header><div>
+<h1>Tech team availability</h1>
+<p>Tell us how often you'd like to serve, which Sundays work for you, and any dates you're away. To change your answers later, just fill this out again.</p>
+<div class="faders" id="faders" aria-hidden="true"></div>
+</div></header>
+<main>
+<form id="f" novalidate>
+<fieldset>
+<legend>Who are you?</legend>
+<select id="who" aria-label="Your name"><option value="">Choose your name…</option></select>
+<input type="text" id="other" placeholder="Your name" aria-label="Your name (if not listed)" hidden>
+</fieldset>
+
+<fieldset>
+<legend>Which roles can you run?</legend>
+<p class="hint">Your current roles are filled in. Add any you can do or want to learn.</p>
+<div class="chips" id="roles"></div>
+</fieldset>
+
+<fieldset>
+<legend>How often do you want to serve?</legend>
+<p class="hint">This is the most you'd like to be scheduled.</p>
+<div class="chips" id="freq"></div>
+</fieldset>
+
+<fieldset>
+<legend>Which Sundays usually work?</legend>
+<p class="hint">Uncheck any week of the month that's usually hard for you.</p>
+<div class="chips" id="weeks"></div>
+</fieldset>
+
+<fieldset>
+<legend>Blackout dates</legend>
+<p class="hint">Add a single day, or a start and end date for a trip.</p>
+<div class="row">
+<label>From<input type="date" id="bfrom"></label>
+<label>To (optional)<input type="date" id="bto"></label>
+<button type="button" class="ghost" id="badd">Add</button>
+</div>
+<ul id="blist"></ul>
+</fieldset>
+
+<fieldset>
+<legend>Anything else?</legend>
+<textarea id="notes" rows="3" placeholder="For example: I'd like to learn camera, or I can't do back-to-back weeks"></textarea>
+</fieldset>
+
+<div class="bar">
+<button type="submit" class="acc" id="save">Save my availability</button>
+<span id="status" role="status"></span>
+</div>
+</form>
+</main>
+
+<script src="/team.js"></script>
+<script>
+{
+const $ = (i) => document.getElementById(i);
+const ROSTER = Object.keys(TEAM);
+const DRAFT = 'availability-draft';
+let blackouts = [];
+
+drawFaders($('faders'));
+$('who').insertAdjacentHTML('beforeend', ROSTER.map((n) => `<option>${esc(n)}</option>`).join('') + '<option value="__other">Someone else…</option>');
+$('roles').innerHTML = ROLES.map(([v, l, c]) => `<label class="chip" style="--c:${c}"><input type="checkbox" id="r-${v}" value="${v}"><span><b></b>${l}</span></label>`).join('');
+$('freq').innerHTML = FREQ.map(([v, l]) => `<label class="chip"><input type="radio" name="freq" id="f-${v}" value="${v}"><span>${l}</span></label>`).join('');
+$('weeks').innerHTML = WEEKS.map(([v, l]) => `<label class="chip"><input type="checkbox" id="w-${v}" value="${v}" checked><span>${l} Sunday</span></label>`).join('');
+
+function drawBlist() {
+  blackouts.sort((a, b) => a.from.localeCompare(b.from));
+  $('blist').innerHTML = blackouts.map((b, i) => `<li><span>${esc(fmtRange(b))}</span><button type="button" data-i="${i}">Remove</button></li>`).join('');
+}
+function read() {
+  const name = $('who').value === '__other' ? $('other').value.trim() : $('who').value;
+  return {
+    name,
+    roles: ROLES.map((r) => r[0]).filter((v) => $('r-' + v).checked),
+    freq: (document.querySelector('input[name=freq]:checked') || {}).value || '',
+    weeks: WEEKS.map((w) => w[0]).filter((v) => $('w-' + v).checked),
+    blackouts: blackouts.slice(),
+    notes: $('notes').value.trim(),
+  };
+}
+function fill(d) {
+  if (ROSTER.includes(d.name)) { $('who').value = d.name; $('other').hidden = true; }
+  else if (d.name) { $('who').value = '__other'; $('other').hidden = false; $('other').value = d.name; }
+  ROLES.forEach(([v]) => ($('r-' + v).checked = (d.roles || []).includes(v)));
+  FREQ.forEach(([v]) => ($('f-' + v).checked = d.freq === v));
+  WEEKS.forEach(([v]) => ($('w-' + v).checked = (d.weeks || []).includes(v)));
+  blackouts = (d.blackouts || []).filter((b) => b && typeof b.from === 'string').map((b) => ({ from: b.from, to: typeof b.to === 'string' ? b.to : '' }));
+  drawBlist();
+  $('notes').value = d.notes || '';
+}
+// Remember answers on this device so coming back to edit is easy.
+const keep = () => { try { localStorage.setItem(DRAFT, JSON.stringify(read())); } catch {} };
+try { const d = JSON.parse(localStorage.getItem(DRAFT) || 'null'); if (d) fill(d); } catch {}
+
+$('who').addEventListener('change', () => {
+  const n = $('who').value;
+  $('other').hidden = n !== '__other';
+  if (TEAM[n] && !ROLES.some(([v]) => $('r-' + v).checked)) ROLES.forEach(([v]) => ($('r-' + v).checked = TEAM[n].includes(v)));
+  keep();
+});
+$('blist').addEventListener('click', (e) => { const i = e.target.dataset.i; if (i != null) { blackouts.splice(+i, 1); drawBlist(); keep(); } });
+$('badd').addEventListener('click', () => {
+  const from = $('bfrom').value, to = $('bto').value;
+  if (!from) { $('bfrom').focus(); return; }
+  blackouts.push({ from, to: to && to > from ? to : '' });
+  $('bfrom').value = ''; $('bto').value = '';
+  drawBlist(); keep();
+});
+$('f').addEventListener('input', keep);
+$('f').addEventListener('change', keep);
+
+const status = (t, c) => { $('status').textContent = t; $('status').className = c || ''; };
+$('f').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const d = read();
+  if (!d.name) { status('Pick your name first.', 'err'); $('who').focus(); return; }
+  if (!d.roles.length) { status('Choose at least one role.', 'err'); return; }
+  if (!d.freq) { status('Choose how often you want to serve.', 'err'); return; }
+  $('save').disabled = true; status('Saving…');
+  try {
+    const r = await fetch('/api/availability', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(d) });
+    const j = await r.json().catch(() => ({}));
+    if (r.ok) status('Saved. Thanks! Come back anytime to update.', 'ok');
+    else status(j.error || "Couldn't save. Please try again.", 'err');
+  } catch { status("Couldn't reach the server. Check your connection and try again.", 'err'); }
+  $('save').disabled = false;
+});
+}
+</script>
+</body>
+</html>

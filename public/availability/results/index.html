@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Tech team availability: results</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700&family=Red+Hat+Text:wght@400;500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/style.css">
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<header><div>
+<h1>Team availability</h1>
+<p>Everyone's answers from the availability form, for building the schedule.</p>
+<div class="faders" id="faders" aria-hidden="true"></div>
+</div></header>
+<main>
+<form id="login" novalidate>
+<fieldset>
+<legend>Admin key</legend>
+<input type="password" id="key" autocomplete="current-password" aria-label="Admin key">
+</fieldset>
+<div class="bar"><button type="submit" class="acc">Show results</button><span id="status" role="status"></span></div>
+</form>
+
+<div id="out" hidden>
+<div class="bar"><button type="button" class="ghost" id="refresh">Refresh</button><button type="button" class="ghost" id="copy">Copy as spreadsheet rows</button><span id="copied" role="status"></span></div>
+<div class="sum" id="sum"></div>
+<div class="scroll">
+<table class="stack" id="tbl">
+<thead><tr><th>Name</th><th>Roles</th><th>Max per month</th><th>Sundays</th><th>Upcoming blackouts</th><th>Notes</th><th>Updated</th></tr></thead>
+<tbody id="tb"></tbody>
+</table>
+</div>
+<p class="empty" id="empty">No responses yet.</p>
+<p class="empty" id="missing"></p>
+</div>
+</main>
+
+<script src="/team.js"></script>
+<script>
+{
+const $ = (i) => document.getElementById(i);
+const ROSTER = Object.keys(TEAM);
+let rows = [];
+drawFaders($('faders'));
+
+const status = (t, c) => { $('status').textContent = t; $('status').className = c || ''; };
+const getKey = () => { try { return sessionStorage.getItem('admin-key') || ''; } catch { return ''; } };
+
+async function load(key) {
+  status('Loading…');
+  try {
+    const r = await fetch('/api/responses', { headers: { 'x-admin-key': key } });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { status(j.error || 'Could not load.', 'err'); return; }
+    try { sessionStorage.setItem('admin-key', key); } catch {}
+    rows = j.rows || [];
+    $('login').hidden = true; $('out').hidden = false; status('');
+    draw();
+  } catch { status("Couldn't reach the server.", 'err'); }
+}
+
+function draw() {
+  const t = ymd(new Date()), s = new Date(); s.setDate(s.getDate() + 30);
+  const soon = ymd(s);
+  const list = rows.slice().sort((a, b) => String(a.name).localeCompare(String(b.name)));
+  $('empty').hidden = list.length > 0; $('tbl').hidden = !list.length;
+  const upcoming = (r) => (r.blackouts || []).filter((b) => (b.to || b.from) >= t);
+  $('tb').innerHTML = list.map((r) => {
+    const roles = (r.roles || []).map((v) => ROLES.find((x) => x[0] === v)).filter(Boolean).map(([, l, c]) => `<span class="tag" style="--c:${c}">${l}</span>`).join('');
+    const fq = (FREQ.find((f) => f[0] === r.freq) || [, ''])[1];
+    const wk = (r.weeks || []).length === 5 ? 'Any' : (r.weeks || []).map((w) => (WEEKS.find((x) => x[0] === w) || [, ''])[1]).join(', ') || 'None';
+    const bl = upcoming(r).map((b) => `<div${b.from <= soon ? ' class="soon"' : ''}>${esc(fmtRange(b))}</div>`).join('');
+    const up = r.updated ? new Date(r.updated).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '';
+    return `<tr><td><strong>${esc(r.name)}</strong></td><td>${roles}</td><td>${esc(fq)}</td><td>${esc(wk)}</td><td>${bl}</td><td>${esc(r.notes)}</td><td>${esc(up)}</td></tr>`;
+  }).join('');
+  const away = list.filter((r) => upcoming(r).some((b) => b.from <= soon)).length;
+  $('sum').innerHTML = [[list.length, `of ${ROSTER.length} responded`], [away, 'away in the next 30 days'], ...ROLES.map(([v, l]) => [list.filter((r) => (r.roles || []).includes(v)).length, `can run ${l}`])]
+    .map(([n, l]) => `<div><strong>${n}</strong><span>${esc(l)}</span></div>`).join('');
+  const names = new Set(list.map((r) => String(r.name).toLowerCase()));
+  const miss = ROSTER.filter((n) => !names.has(n.toLowerCase()));
+  $('missing').textContent = miss.length ? 'Still waiting on: ' + miss.join(', ') : 'Everyone has responded.';
+}
+
+$('login').addEventListener('submit', (e) => { e.preventDefault(); const k = $('key').value.trim(); if (k) load(k); });
+$('refresh').addEventListener('click', () => load(getKey()));
+$('copy').addEventListener('click', async () => {
+  const cell = (v) => String(v ?? '').replace(/[\t\n]/g, ' ');
+  const lines = [['Name', 'Roles', 'Max per month', 'Sundays', 'Blackouts', 'Notes']].concat(rows.map((r) => [
+    r.name, (r.roles || []).map((v) => (ROLES.find((x) => x[0] === v) || [, v])[1]).join(', '),
+    (FREQ.find((f) => f[0] === r.freq) || [, ''])[1], (r.weeks || []).join(', '),
+    (r.blackouts || []).map(fmtRange).join('; '), r.notes,
+  ])).map((a) => a.map(cell).join('\t')).join('\n');
+  try { await navigator.clipboard.writeText(lines); $('copied').textContent = 'Copied. Paste into your sheet.'; }
+  catch { $('copied').textContent = "Couldn't copy on this device."; }
+});
+const k = getKey(); if (k) load(k);
+}
+</script>
+</body>
+</html>
